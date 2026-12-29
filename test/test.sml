@@ -29,6 +29,13 @@ struct
       val () = checkBool "get first" (true, Query.get (Query.parse "x=1&x=2") "x" = SOME "1")
       val () = checkBool "getAll" (true, Query.getAll (Query.parse "x=1&x=2&y=3") "x" = ["1","2"])
 
+      val () = checkBool "trailing & ignored" (true, Query.parse "a=1&" = [("a","1")])
+      val () = checkBool "leading & ignored" (true, Query.parse "&a=1" = [("a","1")])
+      val () = checkBool "doubled & ignored"
+                 (true, Query.parse "a=1&&b=2" = [("a","1"),("b","2")])
+      val () = checkBool "only & -> []" (true, Query.parse "&&" = [])
+      val () = checkBool "lone = is a pair" (true, Query.parse "=" = [("","")])
+
       val () = section "uri parse / toString round-trip"
       fun roundtrips s = Uri.toString (Uri.parse s) = s
       val () = checkBool "full uri" (true, roundtrips "http://h/a?b=c#d")
@@ -89,6 +96,59 @@ struct
       val () = checkString "percent in path decoded"
                  ("http://h/~x", norm "http://h/%7ex")
 
+      val () = checkString "host escapes upper-cased" ("http://a%2Fb/", norm "http://A%2fB/")
+      val () = checkString "host unreserved escapes decoded" ("http://h~/", norm "http://h%7e/")
+      val () = checkString "decoded host letters lower-cased" ("http://ab/", norm "http://%41B:80/")
+      val () = checkString "malformed host escape kept" ("http://a%zz/", norm "http://A%zZ/")
+      val () = checkString "userinfo case kept" ("http://Me%2F@h/", norm "http://Me%2f@H/")
+
+      val () = checkString "relative ../ kept" ("../g", norm "../g")
+      val () = checkString "relative climb past start" ("../b", norm "a/../../b")
+      val () = checkString "relative inner dots removed" ("a/c?q#f", norm "./a/./b/../c?q#f")
+      val () = checkString "relative stays relative before empty segment" (".//b", norm "a/..//b")
+      val () = checkString "relative directory" ("./", norm "a/..")
+      val () = checkString "relative dot" ("./", norm ".")
+      val () = checkString "relative dot-dot" ("../", norm "..")
+      val () = checkString "relative colon segment" ("./a:b", norm "./a:b")
+      val () = checkString "empty path unchanged" ("?q", norm "?q")
+      val () = checkString "absolute path still clamped" ("/g", norm "/../g")
+      (* Normalizing a reference must not change what it resolves to. *)
+      val segs = ["", ".", "..", "a", "b:c"]
+      val refPaths =
+        List.concat (List.map (fn x => List.concat (List.map (fn y => List.concat
+          (List.map (fn z => [x ^ "/" ^ y ^ "/" ^ z, y ^ "/" ^ z, z]) segs)) segs)) segs)
+      val () = checkBool "normalize preserves resolution"
+        (true,
+         List.all (fn b => List.all (fn r =>
+             Uri.resolveStr b (norm r) = Uri.resolveStr b r) refPaths)
+           ["http://h/x/y/z", "http://h/x/", "http://h"])
+
+      val () = section "toString keeps components apart"
+      fun reparses u = Uri.toString (Uri.parse (Uri.toString u)) = Uri.toString u
+      val () = checkString "rootless path after authority"
+                 ("http://h/new", Uri.toString (Uri.withPath (Uri.parse "http://h/p") "new"))
+      val () = checkString "empty path after authority"
+                 ("http://h", Uri.toString (Uri.withPath (Uri.parse "http://h/p") ""))
+      val slashes = Uri.resolve (Uri.parse "foo:/a") (Uri.parse "..//b")
+      val () = checkString "path starting with // and no authority"
+                 ("foo:/.//b", Uri.toString slashes)
+      val () = checkBool "which reads back without an authority"
+                 (true, #authority (Uri.parse (Uri.toString slashes)) = NONE)
+      val () = checkString "relative path that looks like a scheme"
+                 ("./a:b", Uri.toString (Uri.withPath (Uri.parse "x") "a:b"))
+      val () = checkString "colon that cannot end a scheme"
+                 ("1a:b", Uri.toString (Uri.withPath (Uri.parse "x") "1a:b"))
+      val () = checkString "colon after a scheme"
+                 ("s:a:b", Uri.toString (Uri.withPath (Uri.parse "s:x") "a:b"))
+      val () = checkBool "all shapes round-trip"
+        (true,
+         List.all (fn sch => List.all (fn au => List.all (fn p =>
+             let val u = {scheme = sch, authority = au, path = p, query = NONE, fragment = NONE}
+                 val u' = Uri.parse (Uri.toString u)
+             in reparses u andalso #scheme u' = sch andalso #authority u' = au end)
+             ("" :: "a" :: "/a" :: "//a" :: "a:b" :: refPaths))
+           [NONE, SOME "h"]) [NONE, SOME "s"])
+
       val () = section "component setters"
       val u2 = Uri.parse "http://h/p?q=1#frag"
       val () = checkString "withoutFragment drops #frag" ("http://h/p?q=1", Uri.toString (Uri.withoutFragment u2))
@@ -105,6 +165,34 @@ struct
                  (true, Uri.toString (Uri.resolve rb (Uri.relativize rb rt)) = Uri.toString rt)
       val () = checkBool "different authority -> target unchanged"
                  (true, Uri.relativize rb (Uri.parse "http://z/x") = Uri.parse "http://z/x")
+
+      fun relStr b t = Uri.toString (Uri.relativize (Uri.parse b) (Uri.parse t))
+      fun relOk (b, t) = Uri.resolveStr b (relStr b t) = t
+      val () = checkString "sibling with a common prefix" ("bc", relStr "http://a/b" "http://a/bc")
+      val () = checkString "below a non-directory base" ("b/c", relStr "http://a/b" "http://a/b/c")
+      val () = checkString "same path, base query dropped" ("b", relStr "http://a/b?q" "http://a/b")
+      val () = checkString "same directory, base query dropped" ("./", relStr "http://a/b/?q" "http://a/b/")
+      val () = checkString "same path, new query" ("?r#f", relStr "http://a/b?q" "http://a/b?r#f")
+      val () = checkString "same URI" ("", relStr "http://a/b" "http://a/b")
+      val () = checkString "empty segment" (".//c", relStr "http://a/b/" "http://a/b//c")
+      val () = checkString "colon in first segment" ("./x:y", relStr "http://a/b/" "http://a/b/x:y")
+      val () = checkString "base without a path" ("/c", relStr "http://a" "http://a/c")
+      val () = checkString "no relative form -> target" ("http://a", relStr "http://a?q" "http://a")
+      val () = checkString "path not under base -> target"
+                 ("http://a/c", relStr "http://a/b" "http://a/c")
+      val () =
+        let
+          val paths = ["", "/", "/b", "/b/", "/bc", "/b/c", "/b/c/", "/b//", "/b//c", "//", "//b",
+                       "/b/x:y", "/b/x:y/z", "/:"]
+          val uris = List.concat (List.map (fn p => ["http://a" ^ p, "http://a" ^ p ^ "?q"]) paths)
+        in
+          checkBool "resolve base (relativize base target) = target"
+            (true, List.all (fn b => List.all (fn t => relOk (b, t)) (uris @ ["foo:x", "http://z/b"]))
+                     uris)
+        end
+      val () = checkBool "and for URIs without an authority"
+        (true, List.all relOk [("foo:a/b", "foo:a/bc"), ("foo:a?q", "foo:a"), ("foo:?q", "foo:"),
+                               ("foo:", "foo:b:c"), ("foo:/a", "foo:/a/b")])
 
       val () = section "sml-check properties"
 

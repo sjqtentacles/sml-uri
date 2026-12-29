@@ -68,13 +68,16 @@ val abs = Uri.resolveStr "http://a/b/c/d;p?q" "../g"   (* http://a/b/g *)
 `Uri.normalize` applies RFC 3986 section 6 *syntax-based normalization*:
 lowercases the scheme and host, drops the default port for the scheme (http
 80, https 443, ftp 21, ws 80, wss 443), normalizes percent-encoding (uppercase
-hex digits, decode unreserved bytes), and runs `removeDotSegments` on the path.
+hex digits, decode unreserved bytes), and removes dot segments from the path. A
+relative reference keeps the leading `..` segments it needs (`a/../../b` becomes
+`../b`).
 `Percent.normalize` exposes the percent-encoding part on its own.
 
 `relativize base target` is the inverse of `resolve`: when both share a scheme
 and authority and base's path is a prefix of target's, it yields a relative
 reference such that `resolve base (relativize base target) = target` (otherwise
-the target is returned unchanged). The `with*` helpers return a copy with one
+the target is returned unchanged, as it is when no relative reference exists,
+e.g. from `http://a?q` to `http://a`). The `with*` helpers return a copy with one
 component replaced or dropped.
 
 ```sml
@@ -147,7 +150,7 @@ Reference `lib/github.com/sjqtentacles/sml-uri/sml-uri.mlb` from your own
 
 ## Tests
 
-44 deterministic checks: percent codec edge cases, form `+`-encoding, query
+109 deterministic checks: percent codec edge cases, form `+`-encoding, query
 parse/build/get, URI round-trips (full, mailto, relative, query-only,
 fragment-only, empty-path scheme), component extraction, and the full set of
 RFC 3986 section 5.4 reference-resolution examples. Run `make all-tests`.
