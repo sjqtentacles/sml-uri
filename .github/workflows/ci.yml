@@ -23,6 +23,16 @@ jobs:
         run: make test
       - name: Run example
         run: make example
+      - name: Build and smoke-test the CLI
+        run: |
+          make cli
+          test "$(./bin/uri resolve 'http://a/b/c/d;p?q' '../g')" = "http://a/b/g"
+          test "$(./bin/uri normalize 'HTTP://Example.COM:80/a/./b')" = "http://example.com/a/b"
+          test "$(./bin/uri encode 'hello world/&')" = "hello%20world%2F%26"
+          test "$(./bin/uri decode '%2F')" = "/"
+          test "$(./bin/uri parse 'http://h/a?b=c#d' | wc -l)" -eq 5
+          test "$(./bin/uri query 'http://h/p?a=1&b=x+y' | tail -n 1)" = "b=x y"
+          if ./bin/uri bogus 2>/dev/null; then exit 1; fi
       - name: Capture raw output
         # Raw binary stdout only — never `make | tee`, whose command echoes
         # differ between the mlton/poly targets and would break the byte diff.
